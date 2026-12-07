@@ -1,0 +1,18 @@
+import { authTypeDefs as authLegadoTypes } from "./models/auth/auth.typeDefs.js";
+import { authTypeDefs } from "../modulos/auth/auth.types.js";
+import { plataformaTypeDefs } from "../modulos/plataforma/plataforma.types.js";
+import { equipeTypeDefs } from "../modulos/equipe/equipe.types.js";
+import { pessoasTypeDefs } from "../modulos/pessoas/pessoas.types.js";
+import { eventosTypeDefs } from "../modulos/eventos/eventos.types.js";
+import { etiquetasTypeDefs } from "../modulos/etiquetas/etiquetas.types.js";
+import { marcacoesTypeDefs } from "../modulos/marcacoes/marcacoes.types.js";
+export const typeDefs = [
+    `#graphql
+   scalar DateTime
+   type Query { _health: Boolean! }
+   type Mutation { _noop: Boolean }
+  `,
+    authLegadoTypes, authTypeDefs, plataformaTypeDefs, equipeTypeDefs, pessoasTypeDefs, eventosTypeDefs, etiquetasTypeDefs,
+    marcacoesTypeDefs,
+];
+//# sourceMappingURL=typeDefs.js.map

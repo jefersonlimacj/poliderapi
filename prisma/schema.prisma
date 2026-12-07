@@ -1,0 +1,681 @@
+// POLIDER | SaaS Multi-Tenant | PostgreSQL + Prisma 7
+// Versao de modelagem: 2026-10-23
+// IMPORTANTE: antes de executar migrations, revise o SQL gerado e preserve os dados existentes.
+// Usuarios da plataforma, usuarios dos tenants e pessoas possuem autenticacoes separadas.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ============================================================================
+// 1. ENUMS - ADMINISTRACAO E MULTI-TENANCY
+// ============================================================================
+
+enum PapelPlataforma {
+  OWNER
+  SELLER
+}
+
+enum StatusTenant {
+  EM_IMPLANTACAO
+  ATIVO
+  SUSPENSO
+  ENCERRADO
+}
+
+enum StatusLicenca {
+  PENDENTE
+  EM_TESTE
+  ATIVA
+  BLOQUEADA
+  CANCELADA
+}
+
+enum PapelUsuarioTenant {
+  LIDER
+  COORDENADOR
+  ASSESSOR
+}
+
+// ============================================================================
+// 2. ENUMS - ETIQUETAS OPERACIONAIS
+// ============================================================================
+
+enum TipoEtiqueta {
+  ATENDIMENTO
+  SOLICITACAO
+  AGENDAMENTO
+  PARTICIPACAO
+}
+
+enum OrigemRegistroEtiqueta {
+  EQUIPE
+  PESSOA
+  SISTEMA
+}
+
+enum StatusAtendimento {
+  RECEBIDO
+  EM_ATENDIMENTO
+  ATENDIDO
+  NAO_ATENDIDO
+  CANCELADO
+}
+
+enum StatusMarcacao {
+  PENDENTE
+  CONCLUIDA
+  CANCELADA
+}
+
+enum StatusSolicitacao {
+  RECEBIDA
+  EM_ANALISE
+  AGUARDANDO_RESPOSTA
+  SOLUCIONADA
+  SEM_SOLUCAO
+  CANCELADA
+}
+
+enum StatusAgendamento {
+  SOLICITADO
+  AGENDADO
+  CONFIRMADO
+  REALIZADO
+  NAO_COMPARECEU
+  CANCELADO
+}
+
+enum StatusEvento {
+  PLANEJADO
+  CONFIRMADO
+  REALIZADO
+  CANCELADO
+}
+
+enum StatusParticipacao {
+  INSCRITO
+  CONVIDADO
+  CONFIRMADO
+  RECUSADO
+  PRESENTE
+  AUSENTE
+  CANCELADO
+}
+
+enum SituacaoAtividadeEvento {
+  FEITO
+  NAO_PARTICIPOU
+}
+
+enum OrigemConfirmacao {
+  PESSOA
+  EQUIPE
+}
+
+enum TipoMovimentacaoEtiqueta {
+  CRIACAO
+  ALTERACAO_STATUS
+  ALTERACAO_DADOS
+  ATRIBUICAO
+  OBSERVACAO
+  REAGENDAMENTO
+  CANCELAMENTO
+}
+
+enum OrigemMovimentacaoEtiqueta {
+  EQUIPE
+  PESSOA
+  SISTEMA
+}
+
+// ============================================================================
+// 3. ADMINISTRACAO SAAS / PLANOS / TENANTS / LICENCAS
+// ============================================================================
+
+model UsuarioPlataforma {
+  id        Int             @id @default(autoincrement())
+  nome      String          @db.VarChar(150)
+  email     String          @unique @db.VarChar(255)
+  senhaHash String          @db.VarChar(255)
+  papel     PapelPlataforma @default(SELLER)
+  ativo     Boolean         @default(true)
+
+  criadoPorId     Int?
+  criadoPor       UsuarioPlataforma?  @relation("UsuariosPlataformaCriados", fields: [criadoPorId], references: [id], onDelete: SetNull)
+  usuariosCriados UsuarioPlataforma[] @relation("UsuariosPlataformaCriados")
+  tenantsCriados  Tenant[]            @relation("TenantsCriados")
+
+  ultimoLoginEm DateTime?
+  criadoEm      DateTime  @default(now())
+  atualizadoEm  DateTime  @updatedAt
+
+  @@index([papel, ativo])
+  @@index([criadoPorId])
+}
+
+model Plano {
+  id        Int     @id @default(autoincrement())
+  nome      String  @db.VarChar(100)
+  codigo    String  @unique @db.VarChar(50)
+  descricao String? @db.Text
+  ativo     Boolean @default(true)
+
+  // Valores null somente nos campos opcionais = sem limite.
+  limiteUsuarios            Int
+  limitePessoas             Int?
+  limiteAtendimentosMensais Int?
+  limiteArmazenamentoMB     Int
+
+  permiteUploads    Boolean @default(false)
+  permiteRelatorios Boolean @default(false)
+  permiteAgenda     Boolean @default(false)
+  permiteMarcacoes  Boolean @default(false)
+  permiteLiderancas Boolean @default(false)
+  exigeLideranca    Boolean @default(false)
+  permiteEventos    Boolean @default(false)
+
+  tenants      Tenant[]
+  criadoEm     DateTime @default(now())
+  atualizadoEm DateTime @updatedAt
+
+  @@index([ativo])
+}
+
+model Tenant {
+  id              Int          @id @default(autoincrement())
+  nome            String       @db.VarChar(150)
+  slug            String       @unique @db.VarChar(100)
+  emailContato    String?      @db.VarChar(255)
+  telefoneContato String?      @db.VarChar(30)
+  status          StatusTenant @default(EM_IMPLANTACAO)
+  camposObrigatoriosPessoa Json?
+
+  planoId     Int
+  plano       Plano              @relation(fields: [planoId], references: [id], onDelete: Restrict)
+  criadoPorId Int?
+  criadoPor   UsuarioPlataforma? @relation("TenantsCriados", fields: [criadoPorId], references: [id], onDelete: SetNull)
+  licenca     LicencaTenant?
+
+  usuarios            UsuarioTenant[]
+  pessoas             Pessoa[]
+  etiquetas           Etiqueta[]
+  eventos             Evento[]
+  liderancas          Lideranca[]
+  flags               FlagPessoa[]
+  sequenciasProtocolo SequenciaProtocolo[]
+  especialidadesMarcacao EspecialidadeMarcacao[]
+  medicos               Medico[]
+
+  criadoEm     DateTime @default(now())
+  atualizadoEm DateTime @updatedAt
+
+  @@index([planoId])
+  @@index([status])
+  @@index([criadoPorId])
+}
+
+model LicencaTenant {
+  id       Int           @id @default(autoincrement())
+  tenantId Int           @unique
+  tenant   Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  status   StatusLicenca @default(PENDENTE)
+
+  inicioEm       DateTime?
+  expiraEm       DateTime?
+  bloqueadaEm    DateTime?
+  motivoBloqueio String?   @db.VarChar(255)
+
+  criadoEm     DateTime @default(now())
+  atualizadoEm DateTime @updatedAt
+
+  @@index([status, expiraEm])
+}
+
+// ============================================================================
+// 4. CONTAS INTERNAS E PESSOAS
+// ============================================================================
+
+// Model legado do primeiro CRUD: mantenha as colunas reais se ja tiver alteracoes.
+// Nao confundir com UsuarioTenant ou UsuarioPlataforma.
+model Usuario {
+  id           Int      @id @default(autoincrement())
+  nome         String
+  email        String   @unique
+  ativo        Boolean  @default(true)
+  criadoEm     DateTime @default(now())
+  atualizadoEm DateTime @updatedAt
+}
+
+model UsuarioTenant {
+  id            Int                @id @default(autoincrement())
+  tenantId      Int
+  nome          String             @db.VarChar(150)
+  email         String             @db.VarChar(255)
+  telefone      String?            @db.VarChar(30)
+  senhaHash     String             @db.VarChar(255)
+  papel         PapelUsuarioTenant @default(ASSESSOR)
+  ativo         Boolean            @default(true)
+  ultimoLoginEm DateTime?
+  criadoEm      DateTime           @default(now())
+  atualizadoEm  DateTime           @updatedAt
+
+  tenant                Tenant                    @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  etiquetasCriadas      Etiqueta[]                @relation("EtiquetasCriadas")
+  etiquetasResponsavel  Etiqueta[]                @relation("EtiquetasResponsavel")
+  eventosCriados        Evento[]                  @relation("EventosCriados")
+  historicosRegistrados HistoricoEtiqueta[]       @relation("HistoricosPorUsuario")
+  anotacoesPrivadas     AnotacaoPrivadaEtiqueta[]
+  marcacoesRegistradas  Marcacao[] @relation("MarcacoesRegistradas")
+  marcacoesEncerradas   Marcacao[] @relation("MarcacoesEncerradas")
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, email])
+  @@index([tenantId, papel, ativo])
+}
+
+model Pessoa {
+  liderancaId        Int?
+  telefoneSecundario String? @db.VarChar(30)
+  cpf                String? @db.VarChar(14)
+  cpfNormalizado     String? @db.VarChar(11)
+  rg                 String? @db.VarChar(30)
+  numeroSus          String? @db.VarChar(15)
+  tituloEleitor      String? @db.VarChar(12)
+  logradouro         String? @db.VarChar(255)
+  numeroEndereco     String? @db.VarChar(30)
+  cep                String? @db.VarChar(9)
+
+  lideranca      Lideranca?          @relation(fields: [tenantId, liderancaId], references: [tenantId, id], onDelete: Restrict)
+  flags          VinculoFlagPessoa[]
+  id             Int                 @id @default(autoincrement())
+  tenantId       Int
+  nome           String              @default("") @db.VarChar(150)
+  telefone       String?             @db.VarChar(30)
+  email          String?             @db.VarChar(255)
+  dataNascimento DateTime?           @db.Date
+  municipio      String?             @db.VarChar(100)
+  bairro         String?             @db.VarChar(100)
+  ativo          Boolean             @default(true)
+  criadoEm       DateTime            @default(now())
+  atualizadoEm   DateTime            @updatedAt
+
+  tenant            Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  acesso            AcessoPessoa?
+  etiquetas         Etiqueta[]
+  marcacoes         Marcacao[]
+  historicosAutoria HistoricoEtiqueta[] @relation("HistoricosPorPessoa")
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, cpfNormalizado])
+  @@index([tenantId, nome])
+  @@index([tenantId, municipio, bairro])
+  @@index([tenantId, liderancaId])
+}
+
+model AcessoPessoa {
+  id            Int       @id @default(autoincrement())
+  tenantId      Int
+  pessoaId      Int
+  login         String    @db.VarChar(255)
+  senhaHash     String    @db.VarChar(255)
+  ativo         Boolean   @default(false)
+  verificadoEm  DateTime?
+  ultimoLoginEm DateTime?
+  criadoEm      DateTime  @default(now())
+  atualizadoEm  DateTime  @updatedAt
+
+  pessoa Pessoa @relation(fields: [tenantId, pessoaId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, pessoaId])
+  @@unique([tenantId, login])
+}
+
+// ============================================================================
+// 5. EVENTOS COMPARTILHADOS POR TENANT
+// ============================================================================
+
+model Evento {
+  permiteMultiplasAtividades Boolean           @default(false)
+  atividades                 AtividadeEvento[]
+  id                         Int               @id @default(autoincrement())
+  tenantId                   Int
+  titulo                     String            @db.VarChar(180)
+  descricao                  String?           @db.Text
+  local                      String?           @db.VarChar(255)
+  inicioEm                   DateTime
+  fimEm                      DateTime?
+  status                     StatusEvento      @default(PLANEJADO)
+
+  criadoPorId   Int?
+  criadoPor     UsuarioTenant?         @relation("EventosCriados", fields: [tenantId, criadoPorId], references: [tenantId, id], onDelete: Restrict)
+  tenant        Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  participacoes EtiquetaParticipacao[]
+
+  criadoEm     DateTime @default(now())
+  atualizadoEm DateTime @updatedAt
+
+  @@unique([tenantId, id])
+  @@index([tenantId, inicioEm])
+  @@index([tenantId, status])
+}
+
+// ============================================================================
+// 6. ETIQUETA: IDENTIDADE UNICA E NATUREZA DO ACOMPANHAMENTO
+// ============================================================================
+
+model Etiqueta {
+  protocolo         String                    @db.VarChar(24)
+  anotacoesPrivadas AnotacaoPrivadaEtiqueta[]
+  id                Int                       @id @default(autoincrement())
+  tenantId          Int
+  pessoaId          Int
+  tipo              TipoEtiqueta
+  origemRegistro    OrigemRegistroEtiqueta    @default(EQUIPE)
+  titulo            String                    @db.VarChar(180)
+  descricao         String?                   @db.Text
+
+  criadoPorId   Int?
+  responsavelId Int?
+
+  // Encadeamento: outra etiqueta da MESMA pessoa e tenant pode originar esta.
+  etiquetaOrigemId Int?
+
+  tenant           Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  pessoa           Pessoa         @relation(fields: [tenantId, pessoaId], references: [tenantId, id], onDelete: Restrict)
+  criadoPor        UsuarioTenant? @relation("EtiquetasCriadas", fields: [tenantId, criadoPorId], references: [tenantId, id], onDelete: Restrict)
+  responsavel      UsuarioTenant? @relation("EtiquetasResponsavel", fields: [tenantId, responsavelId], references: [tenantId, id], onDelete: Restrict)
+  etiquetaOrigem   Etiqueta?      @relation("EtiquetaOrigem", fields: [tenantId, pessoaId, etiquetaOrigemId], references: [tenantId, pessoaId, id], onDelete: Restrict)
+  etiquetasGeradas Etiqueta[]     @relation("EtiquetaOrigem")
+
+  atendimento  EtiquetaAtendimento?
+  solicitacao  EtiquetaSolicitacao?
+  agendamento  EtiquetaAgendamento?
+  participacao EtiquetaParticipacao?
+  historicos   HistoricoEtiqueta[]
+  marcacoes    Marcacao[]
+
+  criadoEm     DateTime @default(now())
+  atualizadoEm DateTime @updatedAt
+
+  // A chave tripla viabiliza uma FK de origem que preserva TENANT e PESSOA.
+  @@unique([tenantId, id])
+  @@unique([tenantId, pessoaId, id])
+  @@unique([tenantId, protocolo])
+  @@index([tenantId, pessoaId, criadoEm])
+  @@index([tenantId, tipo, criadoEm])
+  @@index([tenantId, responsavelId])
+  @@index([tenantId, pessoaId, etiquetaOrigemId])
+}
+
+// O status atual vive SOMENTE no detalhe correspondente, e nao se duplica em Etiqueta.
+// A API deve criar Etiqueta + detalhe + historico na MESMA transacao e garantir:
+// - exatamente um detalhe por Etiqueta, compativel com Etiqueta.tipo;
+// - transicoes de status validas para aquela natureza;
+// - datas e precondicoes de confirmacao, comparecimento e encerramento.
+
+model EtiquetaAtendimento {
+  id         Int               @id @default(autoincrement())
+  tenantId   Int
+  etiquetaId Int
+  status     StatusAtendimento @default(RECEBIDO)
+  entradaEm  DateTime          @default(now())
+  iniciadoEm DateTime?
+  atendidoEm DateTime?
+  canal      String?           @db.VarChar(60)
+  resultado  String?           @db.Text
+
+  etiqueta Etiqueta @relation(fields: [tenantId, etiquetaId], references: [tenantId, id], onDelete: Restrict)
+  marcacoes Marcacao[]
+
+  @@unique([tenantId, etiquetaId])
+  @@index([tenantId, status, entradaEm])
+  @@index([tenantId, entradaEm, etiquetaId])
+}
+
+model EspecialidadeMarcacao {
+  id       Int    @id @default(autoincrement())
+  tenantId Int
+  nome     String @db.VarChar(120)
+  nomeChave String @db.VarChar(120)
+
+  tenant    Tenant     @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  marcacoes Marcacao[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, nomeChave])
+}
+
+model Medico {
+  id       Int    @id @default(autoincrement())
+  tenantId Int
+  nome     String @db.VarChar(150)
+  crmBa    String @db.VarChar(12)
+
+  tenant    Tenant     @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  marcacoes Marcacao[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, crmBa])
+}
+
+model Marcacao {
+  id               Int            @id @default(autoincrement())
+  tenantId         Int
+  pessoaId         Int
+  etiquetaId       Int?
+  especialidadeId  Int
+  tipoExame        String         @db.VarChar(180)
+  dataAtendimento  DateTime?      @db.Date
+  retorno          Boolean        @default(false)
+  dataConsulta     DateTime?      @db.Date
+  medicoId         Int?
+  observacao       String?        @db.VarChar(2000)
+  status           StatusMarcacao @default(PENDENTE)
+  criadoPorId      Int
+  encerradoPorId   Int?
+  criadoEm         DateTime       @default(now())
+  encerradoEm      DateTime?
+
+  pessoa        Pessoa                @relation(fields: [tenantId, pessoaId], references: [tenantId, id], onDelete: Restrict)
+  etiqueta      Etiqueta?             @relation(fields: [tenantId, pessoaId, etiquetaId], references: [tenantId, pessoaId, id], onDelete: Restrict)
+  atendimento   EtiquetaAtendimento?  @relation(fields: [tenantId, etiquetaId], references: [tenantId, etiquetaId], onDelete: Restrict)
+  especialidade EspecialidadeMarcacao @relation(fields: [tenantId, especialidadeId], references: [tenantId, id], onDelete: Restrict)
+  medico        Medico?               @relation(fields: [tenantId, medicoId], references: [tenantId, id], onDelete: Restrict)
+  criadoPor     UsuarioTenant         @relation("MarcacoesRegistradas", fields: [tenantId, criadoPorId], references: [tenantId, id], onDelete: Restrict)
+  encerradoPor  UsuarioTenant?        @relation("MarcacoesEncerradas", fields: [tenantId, encerradoPorId], references: [tenantId, id], onDelete: Restrict)
+
+  @@index([tenantId, id])
+  @@index([tenantId, status, id])
+  @@index([tenantId, especialidadeId, status, id])
+  @@index([tenantId, etiquetaId])
+  @@index([tenantId, pessoaId])
+}
+
+model EtiquetaSolicitacao {
+  id             Int               @id @default(autoincrement())
+  tenantId       Int
+  etiquetaId     Int
+  status         StatusSolicitacao @default(RECEBIDA)
+  recebidaEm     DateTime          @default(now())
+  prazoEm        DateTime?
+  respondidaEm   DateTime?
+  finalizadaEm   DateTime?
+  encaminhamento String?           @db.Text
+  resposta       String?           @db.Text
+  resultadoFinal String?           @db.Text
+
+  etiqueta Etiqueta @relation(fields: [tenantId, etiquetaId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, etiquetaId])
+  @@index([tenantId, status, recebidaEm])
+  @@index([tenantId, prazoEm])
+}
+
+model EtiquetaAgendamento {
+  id           Int               @id @default(autoincrement())
+  tenantId     Int
+  etiquetaId   Int
+  status       StatusAgendamento @default(SOLICITADO)
+  inicioEm     DateTime?
+  fimEm        DateTime?
+  local        String?           @db.VarChar(255)
+  confirmadoEm DateTime?
+  realizadoEm  DateTime?
+  observacoes  String?           @db.Text
+
+  etiqueta Etiqueta @relation(fields: [tenantId, etiquetaId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, etiquetaId])
+  @@index([tenantId, status, inicioEm])
+}
+
+model EtiquetaParticipacao {
+  atividades           ParticipacaoAtividadeEvento[]
+  id                   Int                           @id @default(autoincrement())
+  tenantId             Int
+  pessoaId             Int
+  etiquetaId           Int
+  eventoId             Int
+  status               StatusParticipacao            @default(INSCRITO)
+  confirmadoEm         DateTime?
+  confirmadoPor        OrigemConfirmacao?
+  presencaRegistradaEm DateTime?
+  observacoes          String?                       @db.Text
+
+  // A FK tripla garante que a Pessoa desta participacao E a Pessoa da Etiqueta.
+  etiqueta Etiqueta @relation(fields: [tenantId, pessoaId, etiquetaId], references: [tenantId, pessoaId, id], onDelete: Restrict)
+  evento   Evento   @relation(fields: [tenantId, eventoId], references: [tenantId, id], onDelete: Restrict)
+
+  // Uma etiqueta tem no maximo uma participacao.
+  @@unique([tenantId, etiquetaId])
+  @@unique([tenantId, pessoaId, etiquetaId])
+  // Uma pessoa nao pode ganhar duas participacoes no mesmo evento dentro do tenant.
+  @@unique([tenantId, eventoId, pessoaId])
+  @@unique([tenantId, eventoId, id])
+  @@index([tenantId, status, eventoId])
+}
+
+// ============================================================================
+// 7. HISTORICO IMUTAVEL DE EVOLUCAO
+// ============================================================================
+
+model HistoricoEtiqueta {
+  id           Int                        @id @default(autoincrement())
+  tenantId     Int
+  etiquetaId   Int
+  movimentacao TipoMovimentacaoEtiqueta
+  origem       OrigemMovimentacaoEtiqueta
+
+  // Strings sao snapshots historicos dos valores das enums de cada natureza.
+  // O backend valida os codigos e nao substitui historicos anteriores.
+  statusAnterior String? @db.VarChar(50)
+  statusNovo     String? @db.VarChar(50)
+  observacao     String? @db.Text
+
+  usuarioAutorId Int?
+  pessoaAutoraId Int?
+
+  etiqueta     Etiqueta       @relation(fields: [tenantId, etiquetaId], references: [tenantId, id], onDelete: Restrict)
+  usuarioAutor UsuarioTenant? @relation("HistoricosPorUsuario", fields: [tenantId, usuarioAutorId], references: [tenantId, id], onDelete: Restrict)
+  pessoaAutora Pessoa?        @relation("HistoricosPorPessoa", fields: [tenantId, pessoaAutoraId], references: [tenantId, id], onDelete: Restrict)
+
+  criadoEm DateTime @default(now())
+
+  @@index([tenantId, etiquetaId, criadoEm])
+  @@index([tenantId, movimentacao, criadoEm])
+  @@index([tenantId, criadoEm, id])
+}
+
+model Lideranca {
+  id                 Int      @id @default(autoincrement())
+  tenantId           Int
+  nome               String   @db.VarChar(150)
+  telefone           String?  @db.VarChar(30)
+  telefoneSecundario String?  @db.VarChar(30)
+  email              String?  @db.VarChar(255)
+  bairro             String?  @db.VarChar(100)
+  criadoEm           DateTime @default(now())
+  atualizadoEm       DateTime @updatedAt
+  tenant             Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  pessoas            Pessoa[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, nome])
+}
+
+model FlagPessoa {
+  id       Int                 @id @default(autoincrement())
+  tenantId Int
+  nome     String              @db.VarChar(100)
+  cor      String              @db.VarChar(7)
+  tenant   Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  pessoas  VinculoFlagPessoa[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, nome])
+}
+
+model VinculoFlagPessoa {
+  tenantId Int
+  pessoaId Int
+  flagId   Int
+  pessoa   Pessoa     @relation(fields: [tenantId, pessoaId], references: [tenantId, id], onDelete: Restrict)
+  flag     FlagPessoa @relation(fields: [tenantId, flagId], references: [tenantId, id], onDelete: Restrict)
+
+  @@id([tenantId, pessoaId, flagId])
+  @@index([tenantId, flagId])
+}
+
+model SequenciaProtocolo {
+  tenantId     Int
+  ano          Int
+  ultimoNumero Int
+  tenant       Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@id([tenantId, ano])
+}
+
+model AtividadeEvento {
+  id            Int                           @id @default(autoincrement())
+  tenantId      Int
+  eventoId      Int
+  nome          String                        @db.VarChar(180)
+  capacidade    Int?
+  evento        Evento                        @relation(fields: [tenantId, eventoId], references: [tenantId, id], onDelete: Restrict)
+  participacoes ParticipacaoAtividadeEvento[]
+
+  @@unique([tenantId, eventoId, id])
+  @@unique([tenantId, eventoId, nome])
+}
+
+model ParticipacaoAtividadeEvento {
+  tenantId       Int
+  eventoId       Int
+  participacaoId Int
+  atividadeId    Int
+  situacao       SituacaoAtividadeEvento?
+  participacao   EtiquetaParticipacao     @relation(fields: [tenantId, eventoId, participacaoId], references: [tenantId, eventoId, id], onDelete: Restrict)
+  atividade      AtividadeEvento          @relation(fields: [tenantId, eventoId, atividadeId], references: [tenantId, eventoId, id], onDelete: Restrict)
+
+  @@id([tenantId, eventoId, participacaoId, atividadeId])
+  @@index([tenantId, eventoId, atividadeId])
+}
+
+model AnotacaoPrivadaEtiqueta {
+  tenantId       Int
+  etiquetaId     Int
+  usuarioAutorId Int
+  texto          String        @db.VarChar(2000)
+  atualizadoEm   DateTime      @updatedAt
+  etiqueta       Etiqueta      @relation(fields: [tenantId, etiquetaId], references: [tenantId, id], onDelete: Restrict)
+  usuarioAutor   UsuarioTenant @relation(fields: [tenantId, usuarioAutorId], references: [tenantId, id], onDelete: Restrict)
+
+  @@id([tenantId, etiquetaId, usuarioAutorId])
+  @@index([tenantId, usuarioAutorId])
+}
