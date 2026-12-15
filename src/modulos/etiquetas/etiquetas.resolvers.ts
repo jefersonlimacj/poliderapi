@@ -8,12 +8,54 @@ import { erro, id, intervaloMensalUtc, pagina, seguro, texto, transacaoSerializa
 import { statusAbertosAtendimento, validarTransicao, type Tipo } from "./regras.js";
 import { agendaNoIntervalo, filtroEtiqueta, filtrosDetalhadosEtiqueta, intervaloDataAgenda, type FiltroEtiqueta, type FiltrosDetalhadosEtiqueta } from "./filtros.js";
 import { painelQueries } from "./painel.resolvers.js";
+import { validacaoLiberaDesdobramento } from "./validacao-atendimento.js";
 
 type AtorEquipe=Extract<NonNullable<Contexto["ator"]>,{tipo:"EQUIPE"}>;
-type Dados={pessoaId:string;titulo:string;descricao?:string|null;responsavelId?:string|null;etiquetaOrigemId?:string|null};
+type Dados={pessoaId:string;titulo?:string|null;descricao?:string|null;responsavelId?:string|null;etiquetaOrigemId?:string|null};
+const titulosPorTipo: Record<Tipo, string> = {
+  ATENDIMENTO: "Atendimento",
+  SOLICITACAO: "Solicitação",
+  AGENDAMENTO: "Agendamento",
+  PARTICIPACAO: "Participação",
+};
 type DadosValidados={tenantId:number;pessoaId:number;tipo:Tipo;titulo:string;descricao:string|null;criadoPorId:number|null;responsavelId:number|null;etiquetaOrigemId:number|null;origemRegistro:"EQUIPE"|"PESSOA"};
 
 type Transacao=Prisma.TransactionClient;
+const observacaoValidacaoAtendimento = "Atendimento validado pelo líder.";
+
+async function carregarHistoricos(tenantId: number, etiquetaId: number) {
+  const historicos = await prisma.historicoEtiqueta.findMany({
+    where: { tenantId, etiquetaId }, orderBy: [{ criadoEm: "asc" }, { id: "asc" }], take: 1000,
+    include: { usuarioAutor: { select: { nome: true } }, pessoaAutora: { select: { nome: true } } },
+  });
+  const idsResponsaveis = new Map(historicos.flatMap(historico => {
+    if (historico.movimentacao !== "ATRIBUICAO") return [];
+    const legado = /^Responsável alterado para ([1-9]\d{0,9})$/.exec(historico.observacao ?? "");
+    const responsavelId = Number(legado?.[1]);
+    return responsavelId <= 2147483647 ? [[historico.id, responsavelId] as const] : [];
+  }));
+  const responsaveis = idsResponsaveis.size ? await prisma.usuarioTenant.findMany({
+    where: { tenantId, id: { in: [...new Set(idsResponsaveis.values())] } },
+    select: { id: true, nome: true },
+  }) : [];
+  const nomes = new Map(responsaveis.map(({ id, nome }) => [id, nome]));
+  return historicos.map(historico => {
+    const responsavelId = idsResponsaveis.get(historico.id);
+    const nome = responsavelId === undefined ? undefined : nomes.get(responsavelId);
+    return {
+      ...historico,
+      autor: historico.usuarioAutor?.nome ?? historico.pessoaAutora?.nome ?? null,
+      observacao: responsavelId === undefined ? historico.observacao :
+        nome ? `Responsável alterado para ${nome}` : "Responsável alterado",
+    };
+  });
+}
+
+function normalizarCanal(valor: string) {
+  const nome = texto(valor.trim().replace(/\s+/g, " ").normalize(), "Canal", 60);
+  const nomeChave = texto(nome.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase(), "Canal", 60);
+  return { nome, nomeChave };
+}
 
 function idsDeAtividades(atividades: string[]) {
   const ids = atividades.map(id);
@@ -68,11 +110,19 @@ async function dadosBase(tx:Transacao, ator:{tenantId:number;id:number;papel?:At
     if (!r?.ativo) return erro("Responsável inválido", "BAD_USER_INPUT");
   }
   const etiquetaOrigemId=dados.etiquetaOrigemId?id(dados.etiquetaOrigemId):null;
+  let liberadoPelaValidacao = false;
   if (etiquetaOrigemId!==null) {
-    const o=await tx.etiqueta.findUnique({where:{tenantId_pessoaId_id:{tenantId:tid,pessoaId:pid,id:etiquetaOrigemId}}});
+    const o=await tx.etiqueta.findUnique({
+      where:{tenantId_pessoaId_id:{tenantId:tid,pessoaId:pid,id:etiquetaOrigemId}},
+      select:{tipo:true, atendimento:{select:{validadoEm:true}}},
+    });
     if (!o) return erro("Etiqueta de origem precisa pertencer à mesma pessoa e tenant");
+    if (o.tipo === "ATENDIMENTO" && tipo !== "ATENDIMENTO")
+      liberadoPelaValidacao = await validacaoLiberaDesdobramento(tx, tid, o.atendimento?.validadoEm);
   }
-  return {tenantId:tid,pessoaId:pid,tipo,titulo:texto(dados.titulo,"Título",180),descricao:dados.descricao??null,
+  if (ator.papel === "ASSESSOR" && (tipo === "AGENDAMENTO" || tipo === "PARTICIPACAO") && !liberadoPelaValidacao)
+    return erro("Permissão insuficiente", "FORBIDDEN");
+  return {tenantId:tid,pessoaId:pid,tipo,titulo:texto(dados.titulo?.trim() || titulosPorTipo[tipo],"Título",180),descricao:dados.descricao??null,
     criadoPorId:ator.tipo==="EQUIPE"?ator.id:null,responsavelId,etiquetaOrigemId,
     origemRegistro:ator.tipo};
 }
@@ -137,6 +187,8 @@ async function mudarStatus(tx:Transacao, e:{id:number;tenantId:number;tipo:Tipo}
       if (["CONFIRMADO", "PRESENTE", "AUSENTE"].includes(novo)) {
         const evento = await tx.evento.findUniqueOrThrow({ where: { tenantId_id: { tenantId: e.tenantId, id: atual.eventoId } } });
         if (evento.status === "CANCELADO") return erro("Evento cancelado");
+        if (novo === "AUSENTE" && evento.status !== "REALIZADO" && (!evento.fimEm || evento.fimEm > agora))
+          return erro("A ausência pode ser registrada após o encerramento do evento.");
       }
       if (novo === "PRESENTE") {
         const pendente = await tx.participacaoAtividadeEvento.findFirst({
@@ -169,6 +221,12 @@ async function doProjecao(tenantId:number,pessoaId:number,limit:number,offset:nu
 
 export const etiquetasResolvers={
   Query:{
+    canaisAtendimento: (_: unknown, __: unknown, ctx: Contexto) => {
+      const { tenantId } = equipe(ctx);
+      return prisma.canalAtendimento.findMany({
+        where: { tenantId }, orderBy: { nome: "asc" }, select: { id: true, nome: true },
+      });
+    },
     ...painelQueries,
     etiquetas: async (_: unknown, args: {
       pessoaId?: string; tipo?: Tipo; eventoId?: string; busca?: string; filtro?: FiltroEtiqueta; diaAgenda?: string;
@@ -255,7 +313,7 @@ export const etiquetasResolvers={
       const a=equipe(ctx),eid=id(etiquetaId);
       const e=await prisma.etiqueta.findUnique({where:{tenantId_id:{tenantId:a.tenantId,id:eid}}});
       if (!e) return erro("Etiqueta não encontrada", "NOT_FOUND");
-      return prisma.historicoEtiqueta.findMany({where:{tenantId:a.tenantId,etiquetaId:eid},orderBy:{criadoEm:"asc"},take:1000});
+      return carregarHistoricos(a.tenantId, eid);
     },
     minhasEtiquetas:(_:unknown,args:{limit?:number;offset?:number},ctx:Contexto)=>{
       const a=pessoaGuard(ctx);const p=pagina(args);
@@ -263,6 +321,32 @@ export const etiquetasResolvers={
     },
   },
   Mutation:{
+    definirExigenciaValidacaoAtendimento: (_: unknown, { exigir }: { exigir: boolean }, ctx: Contexto) => {
+      const { tenantId } = equipe(ctx, ["LIDER"]);
+      return prisma.tenant.update({ where: { id: tenantId }, data: { exigeValidacaoAtendimento: exigir } });
+    },
+    validarAtendimento: (_: unknown, { etiquetaId }: { etiquetaId: string }, ctx: Contexto) => {
+      const { tenantId, id: usuarioAutorId } = equipe(ctx, ["LIDER"]);
+      const eid = id(etiquetaId);
+      return seguro(() => transacaoSerializavel(async tx => {
+        const etiqueta = await tx.etiqueta.findUnique({ where: { tenantId_id: { tenantId, id: eid } } });
+        if (etiqueta?.tipo !== "ATENDIMENTO") return erro("Etiqueta de atendimento não encontrada", "NOT_FOUND");
+        const validacao = await tx.etiquetaAtendimento.updateMany({
+          where: { tenantId, etiquetaId: eid, validadoEm: null }, data: { validadoEm: new Date() },
+        });
+        if (validacao.count) await tx.historicoEtiqueta.create({ data: {
+          tenantId, etiquetaId: eid, usuarioAutorId, origem: "EQUIPE",
+          movimentacao: "ALTERACAO_DADOS", observacao: observacaoValidacaoAtendimento,
+        } });
+        return etiqueta;
+      }));
+    },
+    criarCanalAtendimento: (_: unknown, { nome }: { nome: string }, ctx: Contexto) => {
+      const { tenantId } = equipe(ctx, ["LIDER", "COORDENADOR"]);
+      return seguro(() => prisma.canalAtendimento.create({
+        data: { tenantId, ...normalizarCanal(nome) }, select: { id: true, nome: true },
+      }));
+    },
     criarEtiquetaAtendimento:(_:unknown,{input}:{input:{dados:Dados;canal?:string|null}},ctx:Contexto)=>{
       const a=equipe(ctx);
       return seguro(()=>transacaoSerializavel(async tx=>{
@@ -270,9 +354,14 @@ export const etiquetasResolvers={
         if(t.plano.limiteAtendimentosMensais!==null &&
           await tx.etiquetaAtendimento.count({where:{tenantId:a.tenantId,entradaEm:intervaloMensalUtc()}})>=t.plano.limiteAtendimentosMensais)
           return erro("Limite mensal de atendimentos atingido", "FORBIDDEN");
+        const canal = input.canal == null ? null : await tx.canalAtendimento.findUnique({
+          where: { tenantId_nomeChave: { tenantId: a.tenantId, nomeChave: normalizarCanal(input.canal).nomeChave } },
+          select: { nome: true },
+        });
+        if (input.canal != null && !canal) return erro("Selecione um canal cadastrado neste gabinete.");
         const base=await dadosBase(tx,a,input.dados,"ATENDIMENTO");
         const e=await inserirBase(tx,base,"EQUIPE","RECEBIDO",a.id);
-        await tx.etiquetaAtendimento.create({data:{tenantId:a.tenantId,etiquetaId:e.id,entradaEm:e.criadoEm,canal:input.canal??null}});
+        await tx.etiquetaAtendimento.create({data:{tenantId:a.tenantId,etiquetaId:e.id,entradaEm:e.criadoEm,canal:canal?.nome??null}});
         return e;
       }));
     },
@@ -286,7 +375,7 @@ export const etiquetasResolvers={
       }));
     },
     criarEtiquetaAgendamento:(_:unknown,{input}:{input:{dados:Dados;inicioEm?:Date|null;fimEm?:Date|null;local?:string|null}},ctx:Contexto)=>{
-      const a=equipe(ctx,["LIDER","COORDENADOR"]);
+      const a=equipe(ctx);
       return seguro(()=>transacaoSerializavel(async tx=>{
         await validarAgenda(tx,a.tenantId);
         if (input.inicioEm && input.fimEm && input.fimEm<input.inicioEm) return erro("Fim anterior ao início");
@@ -298,7 +387,7 @@ export const etiquetasResolvers={
       }));
     },
     criarEtiquetaParticipacao:(_:unknown,{input}:{input:{dados:Dados;eventoId:string;atividadeIds?:string[]}},ctx:Contexto)=>{
-      const a=equipe(ctx,["LIDER","COORDENADOR"]);
+      const a=equipe(ctx);
       const atividadeIds = idsDeAtividades(input.atividadeIds ?? []);
       return seguro(()=>transacaoSerializavel(async tx=>{
         await exigirRecurso(a.tenantId,"permiteEventos",tx);
@@ -338,7 +427,7 @@ export const etiquetasResolvers={
         const u=await tx.usuarioTenant.findUnique({where:{tenantId_id:{tenantId:a.tenantId,id:rid}}});
         if(!u?.ativo) return erro("Responsável não encontrado ou inativo");
         const updated=await tx.etiqueta.update({where:{tenantId_id:{tenantId:a.tenantId,id:e.id}},data:{responsavelId:rid}});
-        await tx.historicoEtiqueta.create({data:{tenantId:a.tenantId,etiquetaId:e.id,origem:"EQUIPE",movimentacao:"ATRIBUICAO",usuarioAutorId:a.id,observacao:`Responsável alterado para ${rid}`}});
+        await tx.historicoEtiqueta.create({data:{tenantId:a.tenantId,etiquetaId:e.id,origem:"EQUIPE",movimentacao:"ATRIBUICAO",usuarioAutorId:a.id,observacao:`Responsável alterado para ${u.nome}`}});
         return updated;
       }));
     },
@@ -396,7 +485,6 @@ export const etiquetasResolvers={
       return seguro(()=>transacaoSerializavel(async tx=>{
         const e=await tx.etiqueta.findUnique({where:{tenantId_id:{tenantId:a.tenantId,id:id(etiquetaId)}}});
         if(!e) return erro("Etiqueta não encontrada", "NOT_FOUND");
-        podeGerirEtiqueta(a,e);
         return tx.historicoEtiqueta.create({data:{tenantId:a.tenantId,etiquetaId:e.id,
           movimentacao:"OBSERVACAO",origem:"EQUIPE",usuarioAutorId:a.id,observacao:texto(observacao,"Observação",10000)}});
       }));
@@ -510,7 +598,7 @@ export const etiquetasResolvers={
     criarMinhaSolicitacao:(_:unknown,{titulo,descricao}:{titulo:string;descricao:string},ctx:Contexto)=>{
       const a=pessoaGuard(ctx);
       return seguro(()=>transacaoSerializavel(async tx=>{
-        const dados:Dados={pessoaId:String(a.pessoaId),titulo,descricao};
+        const dados:Dados={pessoaId:String(a.pessoaId),titulo:texto(titulo,"Título",180),descricao};
         const base=await dadosBase(tx,{tipo:"PESSOA",id:a.id,tenantId:a.tenantId,pessoaId:a.pessoaId},dados,"SOLICITACAO");
         const e=await inserirBase(tx,base,"PESSOA","RECEBIDA",a.pessoaId);
         await tx.etiquetaSolicitacao.create({data:{tenantId:a.tenantId,etiquetaId:e.id}});
@@ -548,12 +636,32 @@ export const etiquetasResolvers={
       const a=equipe(ctx);if(a.tenantId!==e.tenantId) return erro("Acesso negado", "FORBIDDEN");
       return prisma.etiquetaParticipacao.findFirst({where:{tenantId:e.tenantId,etiquetaId:e.id}});
     },
+    responsavel: (e: { tenantId: number; responsavelId: number | null }, _: unknown, ctx: Contexto) => {
+      const { tenantId } = equipe(ctx);
+      if (tenantId !== e.tenantId) return erro("Acesso negado", "FORBIDDEN");
+      if (e.responsavelId === null) return null;
+      return prisma.usuarioTenant.findUnique({
+        where: { tenantId_id: { tenantId, id: e.responsavelId } }, select: { id: true, nome: true },
+      });
+    },
     historicos:(e:{tenantId:number;id:number},_:unknown,ctx:Contexto)=>{
       const a=equipe(ctx);if(a.tenantId!==e.tenantId) return erro("Acesso negado", "FORBIDDEN");
-      return prisma.historicoEtiqueta.findMany({where:{tenantId:e.tenantId,etiquetaId:e.id},orderBy:{criadoEm:"asc"},take:1000});
+      return carregarHistoricos(e.tenantId, e.id);
     }
   },
   EtiquetaAtendimento: {
+    validadoPorNome: async (atendimento: { tenantId: number; etiquetaId: number; validadoEm: Date | null }) => {
+      if (!atendimento.validadoEm) return null;
+      const validacao = await prisma.historicoEtiqueta.findFirst({
+        where: {
+          tenantId: atendimento.tenantId, etiquetaId: atendimento.etiquetaId,
+          origem: "EQUIPE", movimentacao: "ALTERACAO_DADOS", observacao: observacaoValidacaoAtendimento,
+        },
+        orderBy: { id: "asc" },
+        select: { usuarioAutor: { select: { nome: true } } },
+      });
+      return validacao?.usuarioAutor?.nome ?? null;
+    },
     expirado: (d:{entradaEm:Date;status:StatusAtendimento}) =>
       statusAbertosAtendimento.includes(d.status) && d.entradaEm < intervaloDiaGabinete().gte,
   },

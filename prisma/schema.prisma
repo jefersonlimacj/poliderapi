@@ -195,6 +195,7 @@ model Tenant {
   telefoneContato String?      @db.VarChar(30)
   status          StatusTenant @default(EM_IMPLANTACAO)
   camposObrigatoriosPessoa Json?
+  exigeValidacaoAtendimento Boolean @default(false)
 
   planoId     Int
   plano       Plano              @relation(fields: [planoId], references: [id], onDelete: Restrict)
@@ -208,6 +209,7 @@ model Tenant {
   eventos             Evento[]
   liderancas          Lideranca[]
   flags               FlagPessoa[]
+  canaisAtendimento  CanalAtendimento[]
   sequenciasProtocolo SequenciaProtocolo[]
   especialidadesMarcacao EspecialidadeMarcacao[]
   medicos               Medico[]
@@ -427,6 +429,7 @@ model EtiquetaAtendimento {
   entradaEm  DateTime          @default(now())
   iniciadoEm DateTime?
   atendidoEm DateTime?
+  validadoEm DateTime?
   canal      String?           @db.VarChar(60)
   resultado  String?           @db.Text
 
@@ -436,6 +439,17 @@ model EtiquetaAtendimento {
   @@unique([tenantId, etiquetaId])
   @@index([tenantId, status, entradaEm])
   @@index([tenantId, entradaEm, etiquetaId])
+}
+
+model CanalAtendimento {
+  id        Int    @id @default(autoincrement())
+  tenantId  Int
+  nome      String @db.VarChar(60)
+  nomeChave String @db.VarChar(60)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, nomeChave])
 }
 
 model EspecialidadeMarcacao {

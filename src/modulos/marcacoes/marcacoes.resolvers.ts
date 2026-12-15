@@ -4,6 +4,7 @@ import { diaGabinete, exigirRecurso } from "../../graphql/gabinete.js";
 import { equipe, podeGerirEtiqueta } from "../../graphql/guards.js";
 import { erro, id, pagina, texto, transacaoSerializavel } from "../../graphql/helpers.js";
 import { prisma } from "../../lib/prisma.js";
+import { validacaoLiberaDesdobramento } from "../etiquetas/validacao-atendimento.js";
 
 type Filtro = {
   busca?: string | null;
@@ -45,7 +46,7 @@ function porGabinete(ator: ReturnType<typeof equipe>, filtro?: Filtro | null): P
     ...(filtro?.pessoaId != null ? { pessoaId: id(filtro.pessoaId) } : {}),
     ...(filtro?.especialidadeId ? { especialidadeId: id(filtro.especialidadeId) } : {}),
     ...(ator.papel === "ASSESSOR" ? { OR: [
-      { etiquetaId: null, criadoPorId: ator.id },
+      { criadoPorId: ator.id },
       { etiqueta: { OR: [{ criadoPorId: ator.id }, { responsavelId: ator.id }] } },
     ] } : {}),
     pessoa: {
@@ -86,13 +87,14 @@ async function origemMarcacao(
     if (pessoaId != null) return erro("Uma marcação vinculada usa a pessoa da etiqueta de atendimento");
     const atendimento = await tx.etiquetaAtendimento.findUnique({
       where: { tenantId_etiquetaId: { tenantId, etiquetaId: id(etiquetaId) } },
-      select: { etiquetaId: true, entradaEm: true, etiqueta: {
+      select: { etiquetaId: true, entradaEm: true, validadoEm: true, etiqueta: {
         select: { tipo: true, pessoaId: true, responsavelId: true, criadoPorId: true },
       } },
     });
     if (!atendimento || atendimento.etiqueta.tipo !== "ATENDIMENTO")
       return erro("Etiqueta de atendimento não encontrada", "NOT_FOUND");
-    podeGerirEtiqueta(ator, atendimento.etiqueta);
+    if (!(await validacaoLiberaDesdobramento(tx, tenantId, atendimento.validadoEm)))
+      podeGerirEtiqueta(ator, atendimento.etiqueta);
     return {
       etiquetaId: atendimento.etiquetaId,
       pessoaId: atendimento.etiqueta.pessoaId,

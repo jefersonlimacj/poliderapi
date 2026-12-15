@@ -33,11 +33,13 @@ export const etiquetasTypeDefs = `#graphql
     atendimento: EtiquetaAtendimento solicitacao: EtiquetaSolicitacao
     agendamento: EtiquetaAgendamento participacao: EtiquetaParticipacao
     historicos: [HistoricoEtiqueta!]!
+    responsavel: OpcaoResponsavelEtiqueta
     minhaAnotacaoPrivada: AnotacaoPrivadaEtiqueta
   }
   type EtiquetaAtendimento {
     id: ID! tenantId: ID! etiquetaId: ID! status: StatusAtendimento!
-    entradaEm: DateTime! iniciadoEm: DateTime atendidoEm: DateTime canal: String resultado: String
+    entradaEm: DateTime! iniciadoEm: DateTime atendidoEm: DateTime validadoEm: DateTime canal: String resultado: String
+    validadoPorNome: String
     expirado: Boolean!
   }
   type EtiquetaSolicitacao {
@@ -75,6 +77,7 @@ export const etiquetasTypeDefs = `#graphql
     movimentacao: TipoMovimentacaoEtiqueta! origem: OrigemMovimentacaoEtiqueta!
     statusAnterior: String statusNovo: String observacao: String
     usuarioAutorId: ID pessoaAutoraId: ID criadoEm: DateTime!
+    autor: String
   }
   # Projeção restrita para o aplicativo de Pessoas: não expõe notas internas nem histórico.
   type MinhaEtiqueta {
@@ -82,14 +85,17 @@ export const etiquetasTypeDefs = `#graphql
     status: String! inicioEm: DateTime eventoTitulo: String
   }
   input DadosEtiquetaInput {
-    pessoaId: ID! titulo: String! descricao: String responsavelId: ID etiquetaOrigemId: ID
+    pessoaId: ID! titulo: String descricao: String responsavelId: ID etiquetaOrigemId: ID
   }
   input CriarAtendimentoInput { dados: DadosEtiquetaInput! canal: String }
   input CriarSolicitacaoInput { dados: DadosEtiquetaInput! prazoEm: DateTime encaminhamento: String }
   input CriarAgendamentoInput { dados: DadosEtiquetaInput! inicioEm: DateTime fimEm: DateTime local: String }
   input CriarParticipacaoInput { dados: DadosEtiquetaInput! eventoId: ID! atividadeIds: [ID!]! = [] }
   input AtualizarSolicitacaoInput { prazoEm: DateTime encaminhamento: String resposta: String resultadoFinal: String }
+  type CanalAtendimento { id: ID! nome: String! }
+  extend type Tenant { exigeValidacaoAtendimento: Boolean! }
   extend type Query {
+    canaisAtendimento: [CanalAtendimento!]!
     etiquetas(pessoaId: ID, tipo: TipoEtiqueta, eventoId: ID, busca: String, filtro: FiltroEtiqueta, diaAgenda: String, filtros: FiltrosDetalhadosEtiquetaInput, limit: Int = 20, offset: Int = 0): [Etiqueta!]!
     etiqueta(id: ID!): Etiqueta
     filaAtendimentoHoje(filtros: FiltrosDetalhadosEtiquetaInput, limit: Int = 20, offset: Int = 0): FilaAtendimento!
@@ -101,6 +107,9 @@ export const etiquetasTypeDefs = `#graphql
     minhasEtiquetas(limit: Int = 20, offset: Int = 0): [MinhaEtiqueta!]!
   }
   extend type Mutation {
+    criarCanalAtendimento(nome: String!): CanalAtendimento!
+    definirExigenciaValidacaoAtendimento(exigir: Boolean!): Tenant!
+    validarAtendimento(etiquetaId: ID!): Etiqueta!
     criarEtiquetaAtendimento(input: CriarAtendimentoInput!): Etiqueta!
     criarEtiquetaSolicitacao(input: CriarSolicitacaoInput!): Etiqueta!
     criarEtiquetaAgendamento(input: CriarAgendamentoInput!): Etiqueta!
