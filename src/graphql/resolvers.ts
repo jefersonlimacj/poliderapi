@@ -9,7 +9,7 @@ import { etiquetasResolvers } from "../modulos/etiquetas/etiquetas.resolvers.js"
 import { marcacoesResolvers } from "../modulos/marcacoes/marcacoes.resolvers.js";
 import { imagemJpeg, urlImagem } from "./imagens.js";
 import { equipe } from "./guards.js";
-import { erro } from "./helpers.js";
+import { erro, texto } from "./helpers.js";
 import type { Contexto } from "./context.js";
 import { prisma } from "../lib/prisma.js";
 
@@ -17,6 +17,10 @@ export const resolvers = {
   DateTime,
   Query: {
     _health:()=>true,
+    totalEtiquetasEmitidas: (_: unknown, __: unknown, ctx: Contexto) => {
+      const { tenantId } = equipe(ctx);
+      return prisma.etiqueta.count({ where: { tenantId } });
+    },
     ...plataformaResolvers.Query,
     ...equipeResolvers.Query,
     ...pessoasResolvers.Query,
@@ -26,6 +30,13 @@ export const resolvers = {
   },
   Mutation: {
     _noop:()=>true,
+    definirMensagemAniversario: (_: unknown, { mensagem }: { mensagem: string }, ctx: Contexto) => {
+      const { tenantId } = equipe(ctx, ["LIDER"]);
+      return prisma.tenant.update({
+        where: { id: tenantId },
+        data: { mensagemAniversario: mensagem.trim() ? texto(mensagem, "Mensagem de aniversário", 500) : null },
+      });
+    },
     ...authResolvers.Mutation, ...authLegado.Mutation,
     ...plataformaResolvers.Mutation,
     ...equipeResolvers.Mutation,

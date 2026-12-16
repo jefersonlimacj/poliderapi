@@ -11,13 +11,15 @@ export const typeDefs = [
   `#graphql
    scalar DateTime
    type Query { _health: Boolean! }
+   extend type Query { totalEtiquetasEmitidas: Int! }
    type Mutation { _noop: Boolean }
    extend type Mutation {
      alterarMinhaFoto(fotoBase64: String): UsuarioTenant!
      alterarLogoGabinete(logoBase64: String): Tenant!
+     definirMensagemAniversario(mensagem: String!): Tenant!
    }
    extend type UsuarioTenant { fotoUrl: String }
-   extend type Tenant { logoUrl: String }
+   extend type Tenant { logoUrl: String mensagemAniversario: String }
   `,
   authLegadoTypes,authTypeDefs,plataformaTypeDefs,equipeTypeDefs,pessoasTypeDefs,eventosTypeDefs,etiquetasTypeDefs,
   marcacoesTypeDefs,

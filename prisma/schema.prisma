@@ -188,6 +188,7 @@ model Plano {
 }
 
 model Tenant {
+  mensagemAniversario String? @db.VarChar(500)
   logo LogoGabinete?
   id              Int          @id @default(autoincrement())
   nome            String       @db.VarChar(150)
