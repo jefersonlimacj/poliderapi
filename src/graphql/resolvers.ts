@@ -30,6 +30,23 @@ export const resolvers = {
   },
   Mutation: {
     _noop:()=>true,
+    definirPainelFila: (_: unknown, args: {
+      bipFila: boolean; vozFila: boolean; fraseFila?: string | null;
+      videoFilaAtivo: boolean; videoFilaId?: string | null;
+    }, ctx: Contexto) => {
+      const { tenantId } = equipe(ctx, ["LIDER"]);
+      const { bipFila, vozFila, fraseFila, videoFilaAtivo, videoFilaId } = args;
+      if (videoFilaId && !/^[a-zA-Z0-9_-]{11}$/.test(videoFilaId))
+        return erro("Vídeo do YouTube inválido", "BAD_USER_INPUT");
+      if (videoFilaAtivo && !videoFilaId) return erro("Informe o vídeo do YouTube", "BAD_USER_INPUT");
+      return prisma.tenant.update({
+        where: { id: tenantId },
+        data: {
+          bipFila, vozFila, videoFilaAtivo, videoFilaId: videoFilaId || null,
+          fraseFila: fraseFila?.trim() ? texto(fraseFila, "Frase da chamada", 500) : null,
+        },
+      });
+    },
     definirMensagemAniversario: (_: unknown, { mensagem }: { mensagem: string }, ctx: Contexto) => {
       const { tenantId } = equipe(ctx, ["LIDER"]);
       return prisma.tenant.update({

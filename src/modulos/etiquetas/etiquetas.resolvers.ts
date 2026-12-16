@@ -229,6 +229,7 @@ export const etiquetasResolvers={
         where: { slug: identificador },
         select: {
           id: true, nome: true, status: true,
+          bipFila: true, vozFila: true, fraseFila: true, videoFilaAtivo: true, videoFilaId: true,
           licenca: { select: { status: true, inicioEm: true, expiraEm: true } },
           plano: { select: { limiteAtendimentosMensais: true } },
         },
@@ -241,6 +242,8 @@ export const etiquetasResolvers={
         select: { protocolo: true, pessoa: { select: { nome: true } } },
       }) : null;
       return {
+        bipFila: gabinete.bipFila, vozFila: gabinete.vozFila, fraseFila: gabinete.fraseFila,
+        videoFilaAtivo: gabinete.videoFilaAtivo, videoFilaId: gabinete.videoFilaAtivo ? gabinete.videoFilaId : null,
         gabinete: gabinete.nome, dia: diaGabinete(agora),
         protocoloAtual: etiqueta?.protocolo ?? null, nomeAtual: etiqueta?.pessoa.nome ?? null,
       };

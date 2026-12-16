@@ -16,10 +16,11 @@ export const typeDefs = [
    extend type Mutation {
      alterarMinhaFoto(fotoBase64: String): UsuarioTenant!
      alterarLogoGabinete(logoBase64: String): Tenant!
+     definirPainelFila(bipFila: Boolean! vozFila: Boolean! fraseFila: String videoFilaAtivo: Boolean! videoFilaId: String): Tenant!
      definirMensagemAniversario(mensagem: String!): Tenant!
    }
    extend type UsuarioTenant { fotoUrl: String }
-   extend type Tenant { logoUrl: String mensagemAniversario: String }
+   extend type Tenant { logoUrl: String mensagemAniversario: String bipFila: Boolean! vozFila: Boolean! fraseFila: String videoFilaAtivo: Boolean! videoFilaId: String }
   `,
   authLegadoTypes,authTypeDefs,plataformaTypeDefs,equipeTypeDefs,pessoasTypeDefs,eventosTypeDefs,etiquetasTypeDefs,
   marcacoesTypeDefs,

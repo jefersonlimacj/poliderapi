@@ -188,6 +188,11 @@ model Plano {
 }
 
 model Tenant {
+  bipFila Boolean @default(true)
+  vozFila Boolean @default(true)
+  fraseFila String? @db.VarChar(500)
+  videoFilaAtivo Boolean @default(false)
+  videoFilaId String? @db.VarChar(11)
   mensagemAniversario String? @db.VarChar(500)
   logo LogoGabinete?
   id              Int          @id @default(autoincrement())
