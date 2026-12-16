@@ -4,6 +4,7 @@ import { prisma } from "../../lib/prisma.js";
 import { equipe, pessoa as pessoaGuard, podeGerirEtiqueta } from "../../graphql/guards.js";
 import { diaGabinete, exigirRecurso, intervaloDiaGabinete, planoDoGabinete } from "../../graphql/gabinete.js";
 import type { Contexto } from "../../graphql/context.js";
+import { licencaValida } from "../../graphql/context.js";
 import { erro, id, intervaloMensalUtc, pagina, seguro, texto, transacaoSerializavel } from "../../graphql/helpers.js";
 import { statusAbertosAtendimento, validarTransicao, type Tipo } from "./regras.js";
 import { agendaNoIntervalo, filtroEtiqueta, filtrosDetalhadosEtiqueta, intervaloDataAgenda, type FiltroEtiqueta, type FiltrosDetalhadosEtiqueta } from "./filtros.js";
@@ -221,6 +222,29 @@ async function doProjecao(tenantId:number,pessoaId:number,limit:number,offset:nu
 
 export const etiquetasResolvers={
   Query:{
+    painelPublicoFila: async (_: unknown, { slug }: { slug: string }) => {
+      const identificador = slug.trim().toLowerCase();
+      if (!identificador || identificador.length > 100) return null;
+      const gabinete = await prisma.tenant.findUnique({
+        where: { slug: identificador },
+        select: {
+          id: true, nome: true, status: true,
+          licenca: { select: { status: true, inicioEm: true, expiraEm: true } },
+          plano: { select: { limiteAtendimentosMensais: true } },
+        },
+      });
+      if (!gabinete || !licencaValida(gabinete) || gabinete.plano.limiteAtendimentosMensais === 0) return null;
+      const agora = new Date();
+      const vez = await primeiroAtendimentoPendente(prisma, gabinete.id, intervaloDiaGabinete(agora));
+      const etiqueta = vez ? await prisma.etiqueta.findUnique({
+        where: { tenantId_id: { tenantId: gabinete.id, id: vez.etiquetaId } },
+        select: { protocolo: true, pessoa: { select: { nome: true } } },
+      }) : null;
+      return {
+        gabinete: gabinete.nome, dia: diaGabinete(agora),
+        protocoloAtual: etiqueta?.protocolo ?? null, nomeAtual: etiqueta?.pessoa.nome ?? null,
+      };
+    },
     canaisAtendimento: (_: unknown, __: unknown, ctx: Contexto) => {
       const { tenantId } = equipe(ctx);
       return prisma.canalAtendimento.findMany({

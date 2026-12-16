@@ -94,7 +94,9 @@ export const etiquetasTypeDefs = `#graphql
   input AtualizarSolicitacaoInput { prazoEm: DateTime encaminhamento: String resposta: String resultadoFinal: String }
   type CanalAtendimento { id: ID! nome: String! }
   extend type Tenant { exigeValidacaoAtendimento: Boolean! }
+  type PainelPublicoFila { gabinete: String! dia: String! protocoloAtual: String nomeAtual: String }
   extend type Query {
+    painelPublicoFila(slug: String!): PainelPublicoFila
     canaisAtendimento: [CanalAtendimento!]!
     etiquetas(pessoaId: ID, tipo: TipoEtiqueta, eventoId: ID, busca: String, filtro: FiltroEtiqueta, diaAgenda: String, filtros: FiltrosDetalhadosEtiquetaInput, limit: Int = 20, offset: Int = 0): [Etiqueta!]!
     etiqueta(id: ID!): Etiqueta
