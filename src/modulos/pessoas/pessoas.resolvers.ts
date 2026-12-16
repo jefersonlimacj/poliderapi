@@ -4,6 +4,7 @@ import { equipe, pessoa as pessoaGuard } from "../../graphql/guards.js";
 import { diaGabinete, exigirRecurso, planoDoGabinete } from "../../graphql/gabinete.js";
 import type { Contexto } from "../../graphql/context.js";
 import { Prisma, type Pessoa } from "../../generated/prisma/client.js";
+import { imagemJpeg, urlImagem } from "../../graphql/imagens.js";
 import { erro, id, pagina, seguro, texto, transacaoSerializavel, validarNovaSenha } from "../../graphql/helpers.js";
 import {
   cadastroNormalizado, cpfNormalizado, dadosCadastroPessoa, regrasCadastroPessoa, validarCamposPessoa, verificarCpfDisponivel,
@@ -152,6 +153,7 @@ export const pessoasResolvers = {
     },
     criarPessoa: (_:unknown,{input}:{input:PessoaInput},ctx:Contexto) => {
       const a=equipe(ctx);
+      const foto = input.fotoBase64 == null ? undefined : imagemJpeg(input.fotoBase64);
       const cpf = cpfNormalizado(input.cpf);
       return seguro(()=>transacaoSerializavel(async tx=>{
         const { plano, obrigatorios } = await regrasCadastroPessoa(a.tenantId, tx);
@@ -161,11 +163,12 @@ export const pessoasResolvers = {
         const dados = { ...dadosCadastroPessoa(input), cpf, tenantId: a.tenantId, liderancaId };
         validarCamposPessoa(dados, obrigatorios);
         await verificarCpfDisponivel(tx, a.tenantId, cpf);
-        return tx.pessoa.create({ data: dados });
+        return tx.pessoa.create({ data: { ...dados, ...(foto ? { foto: { create: { dados: foto } } } : {}) } });
       }));
     },
     editarPessoa: (_:unknown,{id:pessoaId,input}:{id:string;input:PessoaEdit},ctx:Contexto) => {
       const a=equipe(ctx);
+      const foto = input.fotoBase64 == null ? input.fotoBase64 : imagemJpeg(input.fotoBase64);
       if (input.ativo === null) return erro("A situação do cadastro não pode ser nula");
       const novoCpf = input.cpf !== undefined ? cpfNormalizado(input.cpf) : undefined;
       // Reativar uma pessoa também consome uma vaga do plano.
@@ -184,7 +187,12 @@ export const pessoasResolvers = {
         validarCamposPessoa({ ...atual, ...dados }, obrigatorios);
         if (novoCpf !== undefined && novoCpf !== atual.cpfNormalizado)
           await verificarCpfDisponivel(tx, a.tenantId, novoCpf, atual.id);
-        return tx.pessoa.update({ where: { tenantId_id: { tenantId: a.tenantId, id: pid } }, data: dados });
+        const pessoa = await tx.pessoa.update({ where: { tenantId_id: { tenantId: a.tenantId, id: pid } }, data: dados });
+        if (foto === null) await tx.fotoPessoa.deleteMany({ where: { pessoaId: pid } });
+        else if (foto) await tx.fotoPessoa.upsert({
+          where: { pessoaId: pid }, create: { pessoaId: pid, dados: foto }, update: { dados: foto },
+        });
+        return pessoa;
       }));
     },
     criarLideranca: (_:unknown, {input}:{input:LiderancaInput}, ctx:Contexto) => {
@@ -257,6 +265,11 @@ export const pessoasResolvers = {
     },
   },
   Pessoa: {
+    fotoUrl: async (p: Pessoa, _: unknown, ctx: Contexto) => {
+      const { tenantId } = equipe(ctx);
+      if (tenantId !== p.tenantId) return erro("Acesso negado", "FORBIDDEN");
+      return urlImagem(await prisma.fotoPessoa.findUnique({ where: { pessoaId: p.id } }));
+    },
     nome: (p: Pessoa) => p.nome || "Pessoa sem nome",
     nomeCadastro: (p: Pessoa) => p.nome,
     cpf: (p: Pessoa) => p.cpfNormalizado ?? p.cpf,

@@ -1,4 +1,4 @@
-import { Prisma, type Pessoa, type Plano } from "../../generated/prisma/client.js";
+import { Prisma, type Pessoa, type Plano, type SexoPessoa } from "../../generated/prisma/client.js";
 import { emailNormalizado, erro, texto } from "../../graphql/helpers.js";
 import { prisma } from "../../lib/prisma.js";
 
@@ -8,6 +8,7 @@ const camposComLimite = {
 } as const;
 type CamposComLimite = Partial<Record<keyof typeof camposComLimite, string | null>>;
 export type PessoaInput = CamposComLimite & {
+  sexo?: SexoPessoa | null; fotoBase64?: string | null;
   nome?: string | null; cpf?: string | null; email?: string | null; dataNascimento?: Date | null; liderancaId?: string | null;
 };
 const rotulos = {
@@ -91,10 +92,11 @@ export function cadastroNormalizado(input: Omit<PessoaInput, "nome"> & { nome?: 
   };
 }
 
-export function dadosCadastroPessoa({ nome, dataNascimento, ...input }: PessoaInput) {
+export function dadosCadastroPessoa({ nome, dataNascimento, sexo, ...input }: PessoaInput) {
   return {
     ...cadastroNormalizado(input),
     ...(nome !== undefined ? { nome: nome?.trim() ? texto(nome, "Nome", 150) : "" } : {}),
     ...(dataNascimento !== undefined ? { dataNascimento } : {}),
+    ...(sexo !== undefined ? { sexo: sexo ?? "NAO_INFORMADO" as const } : {}),
   };
 }

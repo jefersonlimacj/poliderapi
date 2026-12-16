@@ -188,6 +188,7 @@ model Plano {
 }
 
 model Tenant {
+  logo LogoGabinete?
   id              Int          @id @default(autoincrement())
   nome            String       @db.VarChar(150)
   slug            String       @unique @db.VarChar(100)
@@ -255,6 +256,7 @@ model Usuario {
 }
 
 model UsuarioTenant {
+  foto FotoUsuarioTenant?
   id            Int                @id @default(autoincrement())
   tenantId      Int
   nome          String             @db.VarChar(150)
@@ -282,6 +284,8 @@ model UsuarioTenant {
 }
 
 model Pessoa {
+  sexo SexoPessoa @default(NAO_INFORMADO)
+  foto FotoPessoa?
   liderancaId        Int?
   telefoneSecundario String? @db.VarChar(30)
   cpf                String? @db.VarChar(14)
@@ -318,6 +322,30 @@ model Pessoa {
   @@index([tenantId, nome])
   @@index([tenantId, municipio, bairro])
   @@index([tenantId, liderancaId])
+}
+
+enum SexoPessoa {
+  MASCULINO
+  FEMININO
+  NAO_INFORMADO
+}
+
+model FotoPessoa {
+  pessoaId Int @id
+  dados Bytes
+  pessoa Pessoa @relation(fields: [pessoaId], references: [id], onDelete: Cascade)
+}
+
+model FotoUsuarioTenant {
+  usuarioId Int @id
+  dados Bytes
+  usuario UsuarioTenant @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+}
+
+model LogoGabinete {
+  tenantId Int @id
+  dados Bytes
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 }
 
 model AcessoPessoa {

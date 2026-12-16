@@ -12,6 +12,12 @@ export const typeDefs = [
    scalar DateTime
    type Query { _health: Boolean! }
    type Mutation { _noop: Boolean }
+   extend type Mutation {
+     alterarMinhaFoto(fotoBase64: String): UsuarioTenant!
+     alterarLogoGabinete(logoBase64: String): Tenant!
+   }
+   extend type UsuarioTenant { fotoUrl: String }
+   extend type Tenant { logoUrl: String }
   `,
   authLegadoTypes,authTypeDefs,plataformaTypeDefs,equipeTypeDefs,pessoasTypeDefs,eventosTypeDefs,etiquetasTypeDefs,
   marcacoesTypeDefs,

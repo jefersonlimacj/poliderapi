@@ -1,5 +1,7 @@
 export const pessoasTypeDefs = `#graphql
+  enum SexoPessoa { MASCULINO FEMININO NAO_INFORMADO }
   type Pessoa {
+    sexo: SexoPessoa! fotoUrl: String
     id: ID! tenantId: ID! nome: String! nomeCadastro: String! telefone: String email: String
     dataNascimento: DateTime municipio: String bairro: String ativo: Boolean!
     telefoneSecundario: String cpf: String cpfPendente: Boolean! rg: String numeroSus: String tituloEleitor: String
@@ -13,12 +15,14 @@ export const pessoasTypeDefs = `#graphql
     verificadoEm: DateTime ultimoLoginEm: DateTime criadoEm: DateTime! atualizadoEm: DateTime!
   }
   input CriarPessoaInput {
+    sexo: SexoPessoa fotoBase64: String
     nome: String telefone: String email: String dataNascimento: DateTime
     municipio: String bairro: String
     telefoneSecundario: String cpf: String! rg: String numeroSus: String tituloEleitor: String
     logradouro: String numeroEndereco: String cep: String liderancaId: ID
   }
   input EditarPessoaInput {
+    sexo: SexoPessoa fotoBase64: String
     nome: String telefone: String email: String dataNascimento: DateTime
     municipio: String bairro: String ativo: Boolean
     telefoneSecundario: String cpf: String rg: String numeroSus: String tituloEleitor: String
